@@ -1,68 +1,55 @@
-# FastAPI Hoster
+# fastapi-hoster
 
-FastAPI Hoster is a straightforward, Go-based tool for those who’d rather spend time creating than worrying about deployment. It covers the essentials—Nginx, SSL, firewall rules—so you don’t have to. It’s simple and does what it needs to, making it easy to host and manage your FastAPI applications. Let FastAPI Hoster take care of the setup while you focus on what you do best.
+An interactive Go CLI that takes a FastAPI app from a folder on a fresh Linux server to a production HTTPS endpoint: a systemd service, firewall rules, a Let's Encrypt certificate and an NGINX reverse proxy.
 
-_P.S.: This is just the initial version—more updates are on the way!_
+```
+$ sudo ./fastapi-hoster
+Welcome to the FastAPI Systemd Service Setup!
 
-## Features
+Select an option:
+1. Launch application
+2. Host application
+3. Exit
+```
 
-- Launch FastAPI applications
-- Configure and manage Nginx for reverse proxying
-- Set up SSL certificates using Certbot
-- Configure UFW (Uncomplicated Firewall) rules
-- Create and manage systemd services for your FastAPI apps
+## What "Host application" does
 
-## Installation
+| Step | What happens | Code |
+|---|---|---|
+| 1. systemd unit | Renders `/etc/systemd/system/<name>.service` running `uvicorn` from your virtualenv with N workers and `Restart=always`, then optionally enables and starts it | [`internal/service`](internal/service/service.go) |
+| 2. Firewall | Opens the app port (TCP and UDP) in UFW | [`internal/ufw`](internal/ufw/ufw.go) |
+| 3. TLS | Requests a certificate for `domain` and `www.domain` with `certbot --nginx`, and offers to retry if it fails | [`internal/ssl`](internal/ssl/ssl.go) |
+| 4. NGINX | Writes a server block that redirects HTTP to HTTPS and proxies to the app with `X-Forwarded-*` headers, enables it, runs `nginx -t`, then reloads | [`internal/nginx`](internal/nginx/nginx.go) |
 
-To use FastAPI Hoster, you need to have Go installed on your system. If you haven't installed Go, you can download it from [the official Go website](https://golang.org/dl/).
+The generated NGINX config is hardened by default: TLS 1.2/1.3 only, modern AEAD ciphers, OCSP stapling, session tickets off and a shared session cache.
 
-Clone the repository:
+"Launch application" is the dev path: it activates the virtualenv and runs `uvicorn --reload` on the port you choose.
+
+## Design
+
+- **Standard library only.** No dependencies: config files are rendered with `text/template`, and `systemctl`, `ufw`, `certbot` and `nginx` are called with `os/exec` as argument lists rather than shell strings.
+- **One package per system concern** (`service`, `ufw`, `ssl`, `nginx`), wired together by `internal/host`, so each step can be reused or tested on its own.
+- **Asks before changing the system.** After writing the unit file, enabling and starting the service, opening the firewall and configuring NGINX are each confirmed first.
+
+## Requirements
+
+- Linux with systemd, `ufw`, `nginx` and `certbot` (with the NGINX plugin) installed
+- Root, since it writes to `/etc/systemd/system` and `/etc/nginx`
+- A domain whose DNS points at the server (for the TLS step)
+- Go 1.23+ to build
+
+## Build and run
 
 ```bash
 git clone https://github.com/AkhileshThykkat/fastapi-hoster.git
 cd fastapi-hoster
-```
-
-Build the project:
-
-```bash
 go build -o fastapi-hoster ./cmd/fastapi-hoster
+sudo ./fastapi-hoster
 ```
 
-## Usage
+## Roadmap
 
-Run the FastAPI Hoster:
-
-```bash
-./fastapi-hoster
-```
-
-Follow the interactive prompts to:
-
-1. Launch your FastAPI application
-2. Host your application with Nginx
-3. Configure SSL certificates
-4. Set up UFW rules
-
-## Contributing
-
-Contributions are welcome to the FastAPI Hoster project! Here's how you can contribute:
-
-1. Fork the repository
-2. Create your feature branch (`git checkout -b feature/AmazingFeature`)
-3. Commit your changes (`git commit -m 'Add some AmazingFeature'`)
-4. Push to the branch (`git push origin feature/AmazingFeature`)
-5. Open a Pull Request
-
-## Contact
-
-Akhilesh M T - [@AkhileshThykkat](https://x.com/AkhileshThykkat) - akhileshthykkat843@gmail.com
-
-Project Link: [https://github.com/AkhileshThykkat/fastapi-hoster](https://github.com/AkhileshThykkat/fastapi-hoster)
-
-## Acknowledgements
-
-- [FastAPI](https://fastapi.tiangolo.com/)
-- [Nginx](https://nginx.org/)
-- [Certbot](https://certbot.eff.org/)
-- [UFW](https://help.ubuntu.com/community/UFW)
+- Non-interactive mode (flags or a config file) so it can run from CI
+- `--dry-run` that prints the generated unit and NGINX files
+- Gunicorn with Uvicorn workers as an alternative process manager
+- Tests for the generated systemd and NGINX files
